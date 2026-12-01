@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Asistente Ley 769 - RAG</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #343541; color: #ececf1; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        #chat-container { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .message { max-width: 800px; width: 100%; padding: 20px; margin-bottom: 10px; border-radius: 8px; line-height: 1.5; }
+        .user-message { background-color: #343541; text-align: right; }
+        .bot-message { background-color: #444654; }
+        .bot-message strong { color: #10a37f; }
+        .citations { font-size: 0.85em; color: #8e8ea0; margin-top: 10px; border-top: 1px solid #565869; padding-top: 5px; }
+        #input-container { padding: 20px; background-color: #343541; display: flex; justify-content: center; flex-direction: column; align-items: center;}
+        #input-box { width: 100%; max-width: 800px; display: flex; background-color: #40414f; border-radius: 8px; border: 1px solid #565869; padding: 10px; align-items: center; }
+        #pregunta { flex: 1; background: transparent; border: none; color: white; font-size: 16px; outline: none; resize: none; }
+        
+        /* Estilos para el botón de subir archivo */
+        .upload-btn { background-color: transparent; color: #8e8ea0; border: none; font-size: 20px; cursor: pointer; padding: 0 10px; }
+        .upload-btn:hover { color: #10a37f; }
+        #file-input { display: none; }
+
+        button#btn-enviar { background-color: #10a37f; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-weight: bold; margin-left: 10px; }
+        button#btn-enviar:hover { background-color: #1a7f64; }
+        button#btn-enviar:disabled { background-color: #565869; cursor: not-allowed; }
+        
+        #upload-status { font-size: 12px; color: #8e8ea0; margin-top: 5px; width: 100%; max-width: 800px; text-align: left; }
+    </style>
+</head>
+<body>
+
+    <div id="chat-container">
+        <div class="message bot-message">
+            <strong>Asistente Legal RAG</strong><br>
+            Hola, soy tu asistente experto en la Ley 769 de 2002 (Código Nacional de Tránsito). 
+            Puedes subir un documento PDF con el botón <strong>+</strong> o hacerme una pregunta directamente.
+        </div>
+    </div>
+
+    <div id="input-container">
+        <div id="input-box">
+            <!-- Botón de adjuntar archivo -->
+            <label for="file-input" class="upload-btn" title="Subir documento">+</label>
+            <input type="file" id="file-input" accept=".pdf, .doc, .txt" onchange="subirDocumento()">
+            
+            <textarea id="pregunta" rows="1" placeholder="Escribe tu pregunta aquí..."></textarea>
+            <button id="btn-enviar" onclick="enviarPregunta()">Enviar</button>
+        </div>
+        <div id="upload-status"></div>
+    </div>
+
+    <script>
+        // --- LÓGICA PARA SUBIR EL DOCUMENTO ---
+        async function subirDocumento() {
+            const fileInput = document.getElementById('file-input');
+            const file = fileInput.files[0];
+            const chat = document.getElementById('chat-container');
+            const statusDiv = document.getElementById('upload-status');
+            
+            if (!file) return;
+
+            // Mostrar mensaje en el chat
+            chat.innerHTML += `<div class="message user-message"><strong>Tú:</strong><br>Subiendo documento: ${file.name}...</div>`;
+            statusDiv.innerText = "Procesando documento. Esto puede tardar unos minutos dependiendo del tamaño...";
+            
+            const formData = new FormData();
+            formData.append("file", file);
+
+            try {
+                const response = await fetch('/save-document', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    chat.innerHTML += `<div class="message bot-message"><strong>Sistema:</strong><br>✅ ${data.mensaje}</div>`;
+                    statusDiv.innerText = "Documento procesado exitosamente.";
+                } else {
+                    chat.innerHTML += `<div class="message bot-message"><strong>Error:</strong><br>❌ ${data.detail}</div>`;
+                    statusDiv.innerText = "Error al procesar el documento.";
+                }
+            } catch (error) {
+                chat.innerHTML += `<div class="message bot-message"><strong>Error:</strong><br>❌ No se pudo conectar con el servidor.</div>`;
+                statusDiv.innerText = "Error de conexión.";
+            } finally {
+                fileInput.value = ''; // Limpiar el input
+                chat.scrollTop = chat.scrollHeight;
+                setTimeout(() => { statusDiv.innerText = ""; }, 5000); // Limpiar el estado después de 5s
+            }
+        }
+
+        // --- LÓGICA PARA HACER PREGUNTAS ---
+        async function enviarPregunta() {
+            const input = document.getElementById('pregunta');
+            const btn = document.getElementById('btn-enviar');
+            const chat = document.getElementById('chat-container');
+            const texto = input.value.trim();
+
+            if (!texto) return;
+
+            chat.innerHTML += `<div class="message user-message"><strong>Tú:</strong><br>${texto}</div>`;
+            input.value = '';
+            input.disabled = true;
+            btn.disabled = true;
+            chat.scrollTop = chat.scrollHeight;
+
+            const loadingDiv = document.createElement('div');
+            loadingDiv.className = 'message bot-message';
+            loadingDiv.innerHTML = `<em>Buscando en los documentos y generando respuesta...</em>`;
+            chat.appendChild(loadingDiv);
+            chat.scrollTop = chat.scrollHeight;
+
+            try {
+                const response = await fetch('/ask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pregunta: texto })
+                });
+
+                const data = await response.json();
+                
+                let citasHtml = '';
+                if (data.fragmentos_recuperados && data.fragmentos_recuperados.length > 0) {
+                    citasHtml = '<div class="citations"><strong>Fuentes recuperadas:</strong><br>';
+                    data.fragmentos_recuperados.forEach(f => {
+                        citasHtml += `- [${f.documento} - ${f.articulo}]: "${f.texto}"<br>`;
+                    });
+                    citasHtml += '</div>';
+                }
+
+                loadingDiv.innerHTML = `<strong>Asistente:</strong><br>${data.respuesta.replace(/\n/g, '<br>')}${citasHtml}`;
+
+            } catch (error) {
+                loadingDiv.innerHTML = `<strong>Error:</strong> No se pudo conectar con el servidor.`;
+            } finally {
+                input.disabled = false;
+                btn.disabled = false;
+                input.focus();
+                chat.scrollTop = chat.scrollHeight;
+            }
+        }
+
+        document.getElementById('pregunta').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                enviarPregunta();
+            }
+        });
+    </script>
+</body>
+</html>
